@@ -45,7 +45,6 @@ def get_nadlesnictwo_address(target_name):
         txt_path = 'nadlesnictwo.txt'
 
     if not os.path.exists(txt_path):
-        print("Brak pliku nadlesnictwo.txt w folderze:", script_dir, flush=True)
         return ""
 
     try:
@@ -76,7 +75,7 @@ def get_and_increment_visits():
                 content = f.read().strip()
                 if content.isdigit():
                     count = int(content)
-        except:
+        except Exception:
             pass
     count += 1
     try:
@@ -97,7 +96,7 @@ def get_current_visits():
                 content = f.read().strip()
                 if content.isdigit():
                     count = int(content)
-        except:
+        except Exception:
             pass
     return count
 
@@ -116,7 +115,6 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
 
         if path == '/api/hit':
             visits = get_and_increment_visits()
-            print(f"--> [STATYSTYKI] Wejście na stronę! Łączna liczba odwiedzin: {visits}", flush=True)
             response_data = {"visits": visits}
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -128,6 +126,18 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
         if path == '/api/stats':
             visits = get_current_visits()
             response_data = {"total_visits": visits}
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.end_headers()
+            self.wfile.write(json.dumps(response_data, ensure_ascii=False).encode('utf-8'))
+            return
+
+        if path == '/api/nadlesnictwo':
+            query_params = urllib.parse.parse_qs(parsed_url.query)
+            target_name = query_params.get('name', [''])[0]
+            address = get_nadlesnictwo_address(target_name)
+            response_data = {"name": target_name, "address": address}
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Access-Control-Allow-Origin', '*')
@@ -160,109 +170,10 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
                             wkt_geom = parts[1].strip()
                             break
 
-                forest_info = ""
-                bdl_debug = None
-
-                if parcel_id:
-                    ext = 0.002
-                    map_extent = f"{lng - ext},{lat - ext},{lng + ext},{lat + ext}"
-                    bdl_url = (
-                        f"https://mapserver.bdl.lasy.gov.pl/arcgis/services/WMS_BDL/MapServer/identify"
-                        f"?f=json&tolerance=10&returnGeometry=false&imageDisplay=800,600,96"
-                        f"&geometry={lng},{lat}&geometryType=esriGeometryPoint&sr=4326"
-                        f"&mapExtent={map_extent}&layers=all"
-                    )
-
-                    try:
-                        headers = {
-                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-                            'Referer': 'https://bdl.lasy.gov.pl/',
-                            'Accept': 'application/json, text/plain, */*',
-                            'Accept-Language': 'pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7'
-                        }
-                        req_bdl = urllib.request.Request(bdl_url, headers=headers)
-                        with urllib.request.urlopen(req_bdl, timeout=10) as response:
-                            raw_body = response.read().decode('utf-8', errors='replace').strip()
-                            if not raw_body.startswith('{') and not raw_body.startswith('['):
-                                print("Błąd BDL: odpowiedź nie jest JSON-em:", raw_body[:200], flush=True)
-                                bdl_data = {}
-                                bdl_debug = {"nonJson": raw_body[:300]}
-                            else:
-                                bdl_data = json.loads(raw_body)
-                                summary = []
-                                for res in bdl_data.get('results', [])[:10]:
-                                    summary.append({
-                                        "layerId": res.get('layerId'),
-                                        "layerName": res.get('layerName'),
-                                        "attributes": res.get('attributes', {})
-                                    })
-                                bdl_debug = {
-                                    "resultsCount": len(bdl_data.get('results', [])),
-                                    "items": summary,
-                                    "error": bdl_data.get('error')
-                                }
-
-                            print("BDL DEBUG:", json.dumps(bdl_debug, ensure_ascii=False)[:1500], flush=True)
-
-                            nadlesnictwo = ""
-                            compartment_cd = ""
-
-                            if 'results' in bdl_data:
-                                for res in bdl_data['results']:
-                                    layer_name = str(res.get('layerName', ''))
-                                    attrs = res.get('attributes', {}) or {}
-
-                                    if 'nadleśnictwa' in layer_name.lower() or 'nadlesnictwa' in layer_name.lower():
-                                        if 'inspectorate_name' in attrs:
-                                            val = str(attrs['inspectorate_name']).strip()
-                                            if val and val.lower() != 'null':
-                                                nadlesnictwo = val
-
-                                    if 'oddziały' in layer_name.lower() or 'oddzialy' in layer_name.lower():
-                                        if 'compartment_cd' in attrs:
-                                            val = str(attrs['compartment_cd']).strip()
-                                            if val and val.lower() != 'null':
-                                                compartment_cd = val
-
-                                if not nadlesnictwo:
-                                    for res in bdl_data.get('results', []):
-                                        attrs = res.get('attributes', {}) or {}
-                                        if 'inspectorate_name' in attrs:
-                                            val = str(attrs['inspectorate_name']).strip()
-                                            if val and val.lower() != 'null':
-                                                nadlesnictwo = val
-                                                break
-
-                                if not compartment_cd:
-                                    for res in bdl_data.get('results', []):
-                                        attrs = res.get('attributes', {}) or {}
-                                        if 'compartment_cd' in attrs:
-                                            val = str(attrs['compartment_cd']).strip()
-                                            if val and val.lower() != 'null':
-                                                compartment_cd = val
-                                                break
-
-                                if compartment_cd or nadlesnictwo:
-                                    if not nadlesnictwo:
-                                        nadlesnictwo = "Nadleśnictwo"
-                                    if not compartment_cd:
-                                        compartment_cd = "Brak"
-
-                                    nadl_address = get_nadlesnictwo_address(nadlesnictwo)
-
-                                    if nadl_address:
-                                        forest_info = f"; {compartment_cd}, {nadlesnictwo}, {nadl_address}"
-                                    else:
-                                        forest_info = f"; {compartment_cd}, {nadlesnictwo}"
-                    except Exception as e:
-                        print("Błąd BDL:", e, flush=True)
-                        bdl_debug = {"exception": str(e)}
-
                 response_data = {
                     "parcelId": parcel_id,
                     "wkt": wkt_geom,
-                    "forestSuffix": forest_info,
-                    "bdlDebug": bdl_debug
+                    "forestSuffix": ""
                 }
 
                 self.send_response(200)
