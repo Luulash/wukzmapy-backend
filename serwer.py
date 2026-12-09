@@ -147,7 +147,7 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
                 x92, y92 = wgs84_to_puwg92(lat, lng)
 
                 uldk_url = f"https://uldk.gugik.gov.pl/?request=GetParcelByXY&xy={x92},{y92}&result=id,geom_wkt&srid=4326"
-                req = urllib.request.urlopen(uldk_url)
+                req = urllib.request.urlopen(uldk_url, timeout=10)
                 uldk_text = req.read().decode('utf-8')
 
                 parcel_id = None
@@ -167,13 +167,24 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
                 if parcel_id:
                     ext = 0.001
                     map_extent = f"{lng - ext},{lat - ext},{lng + ext},{lat + ext}"
-                    bdl_url = f"https://mapserver.bdl.lasy.gov.pl/arcgis/services/WMS_BDL/MapServer/identify?f=json&tolerance=5&returnGeometry=false&imageDisplay=800,600,96&geometry={lng},{lat}&geometryType=esriGeometryPoint&sr=4326&mapExtent={map_extent}&layers=all"
+                    bdl_url = (
+                        f"https://mapserver.bdl.lasy.gov.pl/arcgis/services/WMS_BDL/MapServer/identify"
+                        f"?f=json&tolerance=5&returnGeometry=false&imageDisplay=800,600,96"
+                        f"&geometry={lng},{lat}&geometryType=esriGeometryPoint&sr=4326"
+                        f"&mapExtent={map_extent}&layers=top:0,1,2"
+                    )
 
                     try:
                         headers = {'User-Agent': 'Mozilla/5.0'}
                         req_bdl = urllib.request.Request(bdl_url, headers=headers)
-                        with urllib.request.urlopen(req_bdl) as response:
-                            bdl_data = json.loads(response.read().decode('utf-8'))
+                        with urllib.request.urlopen(req_bdl, timeout=10) as response:
+                            raw_body = response.read().decode('utf-8', errors='replace').strip()
+                            if not raw_body.startswith('{') and not raw_body.startswith('['):
+                                print("Błąd BDL: odpowiedź nie jest JSON-em:", raw_body[:200])
+                                bdl_data = {}
+                            else:
+                                bdl_data = json.loads(raw_body)
+
                             nadlesnictwo = ""
                             compartment_cd = ""
 
@@ -213,8 +224,10 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
                                                 break
 
                                 if compartment_cd or nadlesnictwo:
-                                    if not nadlesnictwo: nadlesnictwo = "Nadleśnictwo"
-                                    if not compartment_cd: compartment_cd = "Brak"
+                                    if not nadlesnictwo:
+                                        nadlesnictwo = "Nadleśnictwo"
+                                    if not compartment_cd:
+                                        compartment_cd = "Brak"
 
                                     nadl_address = get_nadlesnictwo_address(nadlesnictwo)
 
