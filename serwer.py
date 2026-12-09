@@ -174,7 +174,12 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
                     )
 
                     try:
-                        headers = {'User-Agent': 'Mozilla/5.0'}
+                        headers = {
+                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                            'Referer': 'https://bdl.lasy.gov.pl/',
+                            'Accept': 'application/json, text/plain, */*',
+                            'Accept-Language': 'pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7'
+                        }
                         req_bdl = urllib.request.Request(bdl_url, headers=headers)
                         with urllib.request.urlopen(req_bdl, timeout=10) as response:
                             raw_body = response.read().decode('utf-8', errors='replace').strip()
