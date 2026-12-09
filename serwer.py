@@ -185,6 +185,8 @@ class GeoHandler(http.server.SimpleHTTPRequestHandler):
                             else:
                                 bdl_data = json.loads(raw_body)
 
+                            print("BDL DEBUG:", json.dumps(bdl_data, ensure_ascii=False)[:1000])
+
                             nadlesnictwo = ""
                             compartment_cd = ""
 
