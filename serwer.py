@@ -2,6 +2,7 @@ import json
 import os
 import re
 import threading
+import unicodedata
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,6 +64,15 @@ def _extract_compartment_from_adr_for(adr_for: str) -> str:
     return ""
 
 
+def _extract_region_cd_from_adr_for(adr_for: str) -> str:
+    if not adr_for:
+        return ""
+    parts = [p.strip() for p in str(adr_for).split("-")]
+    if parts and re.fullmatch(r"\d{1,2}", parts[0]):
+        return parts[0].zfill(2)
+    return ""
+
+
 def _extract_nadl_from_nazwa(nazwa: str) -> str:
     if not nazwa:
         return ""
@@ -73,13 +83,17 @@ def _extract_nadl_from_nazwa(nazwa: str) -> str:
     return ""
 
 
+def _strip_diacritics(text: str) -> str:
+    normalized = unicodedata.normalize("NFD", text or "")
+    without_marks = "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn")
+    return without_marks.replace("ł", "l").replace("Ł", "L")
+
+
 def _normalize_name(text: str) -> str:
-    s = (text or "").strip().lower()
-    if s.startswith("nadleśnictwo "):
-        s = s[len("nadleśnictwo ") :].strip()
-    elif s.startswith("nadlesnictwo "):
+    s = _strip_diacritics(text or "").strip().lower()
+    if s.startswith("nadlesnictwo "):
         s = s[len("nadlesnictwo ") :].strip()
-    return s
+    return re.sub(r"\s+", " ", s)
 
 
 def lookup_nadlesnictwo_address(name: str, filepath: str = "nadlesnictwo.txt") -> str:
@@ -88,6 +102,7 @@ def lookup_nadlesnictwo_address(name: str, filepath: str = "nadlesnictwo.txt") -
         return ""
 
     try:
+        candidates = []
         with open(filepath, "r", encoding="utf-8") as f:
             for raw_line in f:
                 line = raw_line.strip()
@@ -97,8 +112,16 @@ def lookup_nadlesnictwo_address(name: str, filepath: str = "nadlesnictwo.txt") -
                 if len(parts) >= 2:
                     row_name = _normalize_name(parts[0])
                     row_addr = ", ".join(p for p in parts[1:] if p)
-                    if row_name == target or target in row_name or row_name in target:
-                        return row_addr
+                    if row_name and row_addr:
+                        candidates.append((row_name, row_addr))
+
+        for row_name, row_addr in candidates:
+            if row_name == target:
+                return row_addr
+
+        for row_name, row_addr in candidates:
+            if target in row_name or row_name in target:
+                return row_addr
     except Exception as exc:
         print(f"Błąd odczytu {filepath}: {exc}", flush=True)
     return ""
@@ -108,19 +131,35 @@ def resolve_forest_suffix_bdl(lat: float, lng: float, lookup_address_fn=lookup_n
     nadlesnictwo = ""
     region_cd = ""
     compartment = ""
+    adr_for = ""
 
     try:
-        nadl_props = _ogc_first_feature("nadlesnictwa", lat, lng, delta=0.0002)
+        nadl_props = _ogc_first_feature("nadlesnictwa", lat, lng, delta=0.001)
         nadlesnictwo = str(nadl_props.get("inspectorate_name") or "").strip()
-        region_cd = str(nadl_props.get("region_cd") or "").strip().zfill(2)
+        raw_region = str(nadl_props.get("region_cd") or "").strip()
+        if raw_region:
+            region_cd = raw_region.zfill(2)
     except Exception as exc:
         print(f"BDL nadlesnictwa error: {exc}", flush=True)
+
+    if not region_cd:
+        try:
+            fallback_div = _ogc_first_feature("oddzialy_pgl_lp", lat, lng, delta=0.0002)
+            adr_for = str(fallback_div.get("adr_for") or "").strip()
+            region_cd = _extract_region_cd_from_adr_for(adr_for)
+            compartment = _extract_compartment_from_adr_for(adr_for)
+            if not nadlesnictwo:
+                nadlesnictwo = _extract_nadl_from_nazwa(fallback_div.get("nazwa") or "")
+        except Exception as exc:
+            print(f"BDL oddzialy_pgl_lp fallback error: {exc}", flush=True)
 
     collection_id = RDLP_COLLECTIONS.get(region_cd)
     if collection_id:
         try:
             div_props = _ogc_first_feature(collection_id, lat, lng, delta=0.0001)
-            compartment = _extract_compartment_from_adr_for(div_props.get("adr_for") or "")
+            comp_from_rdlp = _extract_compartment_from_adr_for(div_props.get("adr_for") or "")
+            if comp_from_rdlp:
+                compartment = comp_from_rdlp
             if not nadlesnictwo:
                 nadlesnictwo = _extract_nadl_from_nazwa(div_props.get("nazwa") or "")
         except Exception as exc:
